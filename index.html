@@ -36,6 +36,7 @@ let width, height, leftEdge, rightEdge, topEdge, bottomEdge, hud, side, x0, y0, 
 const tg = window.Telegram && window.Telegram.WebApp;
 if (tg) {
   try { tg.ready(); tg.expand(); } catch (e) {}
+  if (tg.disableVerticalSwipes) try { tg.disableVerticalSwipes(); } catch (e) {}
   if (tg.setHeaderColor) try { tg.setHeaderColor('#eaf1e7'); } catch (e) {}
   if (tg.setBackgroundColor) try { tg.setBackgroundColor('#eaf1e7'); } catch (e) {}
 }
@@ -216,6 +217,7 @@ canvas.addEventListener('pointerup', e=>{
 canvas.addEventListener('pointercancel', e=>{
   if(e.pointerId===finger || e.pointerId===pressed) {interrupt(); draw();}
 });
+document.addEventListener('touchmove', e => { e.preventDefault(); }, {passive:false});
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden){ interrupt(); draw(); } else layout(); });
 window.addEventListener('resize', layout);
 restart(0); layout();
