@@ -189,12 +189,8 @@ function hapticStep() {
 }
 function hapticNumber() {
   const h=haptic();
-  if (h && h.impactOccurred) {
-    try { h.impactOccurred('rigid'); } catch (e) {}
-    setTimeout(()=>{ try { h.impactOccurred('medium'); } catch (e) {} }, 70);
-    return;
-  }
-  buzz([18, 28, 32]);
+  if (h && h.impactOccurred) { try { h.impactOccurred('rigid'); return; } catch (e) {} }
+  buzz(22);
 }
 function hapticMine() {
   const h=haptic();
@@ -206,17 +202,6 @@ function hapticMine() {
     return;
   }
   buzz([90, 40, 140, 40, 180]);
-}
-function hapticWin() {
-  const h=haptic();
-  if (h && h.notificationOccurred) { try { h.notificationOccurred('success'); return; } catch (e) {} }
-  if (h && h.impactOccurred) { try { h.impactOccurred('medium'); return; } catch (e) {} }
-  buzz([24, 40, 36]);
-}
-function hapticButton() {
-  const h=haptic();
-  if (h && h.impactOccurred) { try { h.impactOccurred('medium'); return; } catch (e) {} }
-  buzz(22);
 }
 function feedback() {
   flash=true;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{flash=false;draw();},180);
@@ -231,7 +216,7 @@ function step(id) {
   path.push(id);
   if(marks.includes(id)) { feedback(); hapticNumber(); }
   else hapticStep();
-  if(id===marks[marks.length-1]) {won=true;finger=null; hapticWin();}
+  if(id===marks[marks.length-1]) {won=true;finger=null;}
 }
 function cell(p) {
   const col=Math.floor((p.x-x0)/unit), row=Math.floor((p.y-y0)/unit);
@@ -268,7 +253,6 @@ canvas.addEventListener('pointerup', e=>{
   if(e.pointerId===pressed) {
     pressed=null;
     if(inside(point(e))) {
-      hapticButton();
       if(!lives || stage===levels.length-1) {lives=3;restart(0);} else restart(stage+1);
       draw();
     }
