@@ -30,7 +30,7 @@ const levels = [
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 let stage = 0, lives = 3, level, marks, path, won;
-let finger = null, last = null, pressed = null, flash = false, flashTimer;
+let finger = null, last = null, pressed = null, flash = false, flashTimer, hitMine = null, mineTimer;
 let width, height, leftEdge, rightEdge, topEdge, bottomEdge, hud, side, x0, y0, unit, button;
 
 const tg = window.Telegram && window.Telegram.WebApp;
@@ -49,7 +49,9 @@ function restart(index) {
   won = false;
   finger = pressed = null;
   flash = false;
+  hitMine = null;
   clearTimeout(flashTimer);
+  clearTimeout(mineTimer);
 }
 function safeInsets() {
   const probe = document.createElement('div');
@@ -90,11 +92,12 @@ function layout() {
   topEdge = Math.max(0, safe.topEdge);
   bottomEdge = Math.min(height, height - safe.bottomEdge);
   hud = topEdge + 15;
-  const boardTop = topEdge + 76;
-  side = Math.max(1, Math.min(rightEdge-leftEdge, bottomEdge-boardTop)) * 0.94;
+  const boardTop = topEdge + 68;
+  side = Math.max(1, Math.min(rightEdge-leftEdge-8, bottomEdge-boardTop-8));
   x0 = (leftEdge+rightEdge-side)/2;
-  y0 = (boardTop+bottomEdge-side)/2;
-  interrupt();
+  y0 = boardTop + 6;
+  finger = pressed = null;
+  last = null;
   draw();
 }
 function center(id) {
@@ -126,19 +129,23 @@ function draw() {
   }
   for(const id of level.mines) {
     const [x,y]=center(id), r=unit*.21;
-    circle(x,y,r,'#f1d5cc');circle(x,y,r*.55,'#a14236');
-    ctx.beginPath();for(let i=0;i<8;i++) {ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(i*Math.PI/4)*r,y+Math.sin(i*Math.PI/4)*r);}
-    ctx.lineWidth=2;ctx.strokeStyle='#a14236';ctx.stroke();
+    const hit = id===hitMine;
+    circle(x,y,hit?r*1.35:r, hit?'#e7a398':'#f1d5cc');
+    circle(x,y,r*.55, hit?'#7d241c':'#a14236');
+    ctx.beginPath();for(let i=0;i<8;i++) {ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(i*Math.PI/4)*r*(hit?1.35:1),y+Math.sin(i*Math.PI/4)*r*(hit?1.35:1));}
+    ctx.lineWidth=hit?3:2;ctx.strokeStyle=hit?'#7d241c':'#a14236';ctx.stroke();
   }
   if(path.length>1) {
     ctx.beginPath();ctx.moveTo(...center(path[0]));
     for(let i=1;i<path.length;i++) ctx.lineTo(...center(path[i]));
     ctx.lineJoin='round';ctx.lineCap='round';ctx.lineWidth=unit*.42;ctx.strokeStyle='#84ad70';ctx.stroke();
   }
+  const nextMark = marks.find(value=>!path.includes(value));
   marks.forEach((id,i)=>{const [x,y]=center(id);circle(x,y,unit*.23,'#213b30');text(String(i+1),x,y,unit*.29,'#fff');});
+  if(nextMark!==undefined && !won && lives) circle(...center(nextMark), unit*.34, '#c4a15a', 3);
   circle(...center(path[path.length-1]),unit*.29,flash?'#69b154':'#467952',flash?4:2);
   const middle=(leftEdge+rightEdge)/2;
-  if(!lives) {
+  if(!lives && hitMine===null) {
     ctx.fillStyle='rgba(22,45,33,0.65)';ctx.fillRect(0,0,width,height);
     const cy=(topEdge+bottomEdge)/2;
     text('生命已耗尽',middle,cy-31,23,'#fff');
@@ -194,14 +201,8 @@ function hapticNumber() {
 }
 function hapticMine() {
   const h=haptic();
-  if (h) {
-    try { if (h.notificationOccurred) h.notificationOccurred('error'); } catch (e) {}
-    try { if (h.impactOccurred) h.impactOccurred('heavy'); } catch (e) {}
-    setTimeout(()=>{ try { if (h.impactOccurred) h.impactOccurred('heavy'); } catch (e) {} }, 80);
-    setTimeout(()=>{ try { if (h.impactOccurred) h.impactOccurred('rigid'); } catch (e) {} }, 160);
-    return;
-  }
-  buzz([90, 40, 140, 40, 180]);
+  if (h && h.impactOccurred) { try { h.impactOccurred('heavy'); return; } catch (e) {} }
+  buzz(70);
 }
 function feedback() {
   flash=true;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{flash=false;draw();},180);
@@ -212,7 +213,21 @@ function step(id) {
   if(path.length>1 && id===path[path.length-2]) {path.pop(); hapticStep(); return;}
   if(path.includes(id) || level.rocks.includes(id))return;
   if(marks.includes(id) && id!==marks.find(value=>!path.includes(value)))return;
-  if(level.mines.includes(id)) {hapticMine(); lives--; restart(stage);return;}
+  if(level.mines.includes(id)) {
+    hapticMine();
+    lives--;
+    hitMine = id;
+    finger = null;
+    const lost = lives<=0;
+    const current = stage;
+    clearTimeout(mineTimer);
+    mineTimer = setTimeout(()=>{
+      if(lost) { hitMine=null; draw(); }
+      else restart(current);
+      draw();
+    }, 520);
+    return;
+  }
   path.push(id);
   if(marks.includes(id)) { feedback(); hapticNumber(); }
   else hapticStep();
@@ -236,14 +251,13 @@ function trace(t) {
   last=p;draw();
 }
 function interrupt() {
-  if(finger!==null)path=[marks[0]];
   finger=pressed=null;last=null;
 }
 canvas.addEventListener('pointerdown', e=>{
-  if(finger!==null || pressed!==null)return;
+  if(finger!==null || pressed!==null || hitMine!==null || won || !lives)return;
   const p=point(e);
   if(button) {if(inside(p)){pressed=e.pointerId; canvas.setPointerCapture(e.pointerId);} return;}
-  if(cell(p)===marks[0]) {finger=e.pointerId; last=p; canvas.setPointerCapture(e.pointerId);}
+  if(cell(p)===path[path.length-1]) {finger=e.pointerId; last=p; canvas.setPointerCapture(e.pointerId);}
   e.preventDefault();
 });
 canvas.addEventListener('pointermove', e=>{
