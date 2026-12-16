@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>青径</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#eaf1e7;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas id="board"></canvas>
+<script>
+const levels = [
+ {name:'初芽', n:3, route:[0,3,6,7,8,5,4], marks:[0,2,4,6], rocks:[], mines:[1]},
+ {name:'折溪', n:5, route:[0,5,10,15,20,21,22,17,12,13,14,9,4,3,2], marks:[0,4,8,10,14], rocks:[6,11,16,8], mines:[1]},
+ {name:'回青', n:6, route:[0,6,12,18,24,30,31,32,33,34,35,29,28,27,26,25,19,13,7,8,9,10,16,15], marks:[0,5,10,15,17,19,21,23], rocks:[20,21,22], mines:[1,14,23]}
+,
+{"name": "过涧", "n": 5, "route": [0, 5, 10, 15, 16, 11, 6, 7, 8, 9, 4, 3, 2, 1], "marks": [0, 3, 5, 8, 10, 13], "rocks": [23, 18], "mines": [17, 14]},
+{"name": "石桥", "n": 5, "route": [24, 23, 18, 17, 16, 15, 10, 11, 6, 1, 2, 3, 8, 7, 12, 13], "marks": [0, 3, 6, 9, 12, 15], "rocks": [20, 5], "mines": [14, 19]},
+{"name": "听泉", "n": 6, "route": [30, 31, 25, 24, 18, 12, 13, 19, 20, 21, 15, 9, 10, 16, 17, 11, 5, 4, 3, 2], "marks": [0, 3, 6, 10, 13, 16, 19], "rocks": [28, 34, 7], "mines": [6, 32, 26]},
+{"name": "绕岭", "n": 6, "route": [30, 31, 25, 24, 18, 19, 20, 14, 13, 12, 6, 7, 8, 9, 15, 21, 22, 23, 29, 28, 27, 33], "marks": [0, 4, 7, 10, 14, 18, 21], "rocks": [10, 11, 2], "mines": [1, 34, 16]},
+{"name": "入林", "n": 6, "route": [5, 11, 10, 4, 3, 9, 15, 16, 17, 23, 22, 28, 27, 21, 20, 14, 8, 7, 6, 12, 18, 24, 25, 19], "marks": [0, 3, 7, 10, 13, 16, 20, 23], "rocks": [35, 30, 34, 1], "mines": [31, 13, 0, 33]},
+{"name": "穿峡", "n": 7, "route": [48, 41, 34, 33, 32, 39, 46, 45, 38, 31, 24, 17, 10, 9, 16, 15, 14, 21, 28, 29, 22, 23, 30, 37, 44, 43, 42, 35], "marks": [0, 4, 8, 12, 15, 19, 23, 27], "rocks": [3, 27, 19, 4], "mines": [40, 8, 2, 12]},
+{"name": "归山", "n": 7, "route": [42, 35, 28, 29, 22, 21, 14, 15, 8, 9, 2, 3, 4, 11, 12, 5, 6, 13, 20, 27, 26, 19, 18, 25, 24, 31, 32, 39, 46, 45, 38], "marks": [0, 4, 8, 11, 15, 19, 22, 26, 30], "rocks": [47, 33, 34, 7, 44], "mines": [10, 30, 1, 41, 17]}
+];
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+let stage = 0, lives = 3, level, marks, path, won;
+let finger = null, last = null, pressed = null, flash = false, flashTimer;
+let width, height, leftEdge, rightEdge, topEdge, bottomEdge, hud, side, x0, y0, unit, button;
+
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {
+  try { tg.ready(); tg.expand(); } catch (e) {}
+  if (tg.setHeaderColor) try { tg.setHeaderColor('#eaf1e7'); } catch (e) {}
+  if (tg.setBackgroundColor) try { tg.setBackgroundColor('#eaf1e7'); } catch (e) {}
+}
+
+function restart(index) {
+  stage = index;
+  level = levels[index];
+  marks = level.marks.map(i => level.route[i]);
+  path = [marks[0]];
+  won = false;
+  finger = pressed = null;
+  flash = false;
+  clearTimeout(flashTimer);
+}
+function safeInsets() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;inset:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden;pointer-events:none';
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const inset = {
+    topEdge: parseFloat(cs.paddingTop) || 0,
+    rightEdge: parseFloat(cs.paddingRight) || 0,
+    bottomEdge: parseFloat(cs.paddingBottom) || 0,
+    leftEdge: parseFloat(cs.paddingLeft) || 0
+  };
+  probe.remove();
+  if (tg && tg.safeAreaInset) {
+    inset.topEdge = Math.max(inset.topEdge, tg.safeAreaInset.top || 0);
+    inset.bottomEdge = Math.max(inset.bottomEdge, tg.safeAreaInset.bottom || 0);
+    inset.leftEdge = Math.max(inset.leftEdge, tg.safeAreaInset.left || 0);
+    inset.rightEdge = Math.max(inset.rightEdge, tg.safeAreaInset.right || 0);
+  }
+  if (tg && tg.contentSafeAreaInset) {
+    inset.topEdge = Math.max(inset.topEdge, tg.contentSafeAreaInset.top || 0);
+    inset.bottomEdge = Math.max(inset.bottomEdge, tg.contentSafeAreaInset.bottom || 0);
+  }
+  return inset;
+}
+function layout() {
+  width = window.innerWidth;
+  height = window.innerHeight;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+  const safe = safeInsets();
+  leftEdge = Math.max(0, safe.leftEdge);
+  rightEdge = Math.min(width, width - safe.rightEdge);
+  topEdge = Math.max(0, safe.topEdge);
+  bottomEdge = Math.min(height, height - safe.bottomEdge);
+  hud = topEdge + 15;
+  const boardTop = topEdge + 76;
+  side = Math.max(1, Math.min(rightEdge-leftEdge, bottomEdge-boardTop)) * 0.94;
+  x0 = (leftEdge+rightEdge-side)/2;
+  y0 = (boardTop+bottomEdge-side)/2;
+  interrupt();
+  draw();
+}
+function center(id) {
+  return [x0 + (id % level.n + .5)*unit, y0 + (Math.floor(id/level.n)+.5)*unit];
+}
+function circle(x,y,r,color,outline) {
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+  if (outline) {ctx.strokeStyle=color; ctx.lineWidth=outline; ctx.stroke();}
+  else {ctx.fillStyle=color; ctx.fill();}
+}
+function text(label,x,y,size,color,align='center') {
+  ctx.font = `${size}px sans-serif`;
+  ctx.textAlign=align; ctx.textBaseline='middle'; ctx.fillStyle=color;
+  ctx.fillText(label,x,y);
+}
+function draw() {
+  unit=side/level.n;
+  button=null;
+  ctx.fillStyle='#eaf1e7'; ctx.fillRect(0,0,width,height);
+
+  for(let id=0;id<level.n*level.n;id++) {
+    const [x,y]=center(id);
+    circle(x,y,unit*.035,'#9db29c');
+  }
+  for(const id of level.rocks) {
+    const [x,y]=center(id), r=unit*.18;
+    ctx.beginPath();ctx.moveTo(x-r,y+r*.6);ctx.lineTo(x-r*.7,y-r*.7);
+    ctx.lineTo(x+r*.4,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x+r*.6,y+r);ctx.closePath();ctx.fillStyle='#86978e';ctx.fill();
+  }
+  for(const id of level.mines) {
+    const [x,y]=center(id), r=unit*.21;
+    circle(x,y,r,'#f1d5cc');circle(x,y,r*.55,'#a14236');
+    ctx.beginPath();for(let i=0;i<8;i++) {ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(i*Math.PI/4)*r,y+Math.sin(i*Math.PI/4)*r);}
+    ctx.lineWidth=2;ctx.strokeStyle='#a14236';ctx.stroke();
+  }
+  if(path.length>1) {
+    ctx.beginPath();ctx.moveTo(...center(path[0]));
+    for(let i=1;i<path.length;i++) ctx.lineTo(...center(path[i]));
+    ctx.lineJoin='round';ctx.lineCap='round';ctx.lineWidth=unit*.42;ctx.strokeStyle='#84ad70';ctx.stroke();
+  }
+  marks.forEach((id,i)=>{const [x,y]=center(id);circle(x,y,unit*.23,'#213b30');text(String(i+1),x,y,unit*.29,'#fff');});
+  circle(...center(path[path.length-1]),unit*.29,flash?'#69b154':'#467952',flash?4:2);
+  const middle=(leftEdge+rightEdge)/2;
+  if(!lives) {
+    ctx.fillStyle='rgba(22,45,33,0.65)';ctx.fillRect(0,0,width,height);
+    const cy=(topEdge+bottomEdge)/2;
+    text('生命已耗尽',middle,cy-31,23,'#fff');
+    button={x:middle-68,y:cy,w:136,h:46,label:'确认重开'};
+  } else if(won) {
+    button={x:rightEdge-76,y:topEdge+30,w:68,h:44,label:stage===levels.length-1?'再玩一局':'下一关'};
+  }
+  if(button) {
+    ctx.fillStyle='#244c39';ctx.fillRect(button.x,button.y,button.w,button.h);
+    text(button.label,button.x+button.w/2,button.y+button.h/2,16,'white');
+  }
+  const ink = lives ? '#213e33' : '#fff';
+  text('青径',leftEdge+12,hud,18,ink,'left');
+  text(`♥ ${lives} / 3`,rightEdge-12,hud,15,lives?'#924739':'#fff','right');
+  text(`第 ${stage+1}/${levels.length} 关`,leftEdge+12,topEdge+52,15,ink,'left');
+}
+function feedback() {
+  flash=true;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{flash=false;draw();},180);
+  if (tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred) {
+    try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
+  } else if (navigator.vibrate) {
+    try { navigator.vibrate(12); } catch (e) {}
+  }
+}
+function step(id) {
+  const end=path[path.length-1], n=level.n;
+  if(id<0 || Math.abs(end%n-id%n)+Math.abs(Math.floor(end/n)-Math.floor(id/n))!==1)return;
+  if(path.length>1 && id===path[path.length-2]) {path.pop();return;}
+  if(path.includes(id) || level.rocks.includes(id))return;
+  if(marks.includes(id) && id!==marks.find(value=>!path.includes(value)))return;
+  if(level.mines.includes(id)) {lives--; restart(stage);return;}
+  path.push(id);
+  if(marks.includes(id))feedback();
+  if(id===marks[marks.length-1]) {won=true;finger=null;}
+}
+function cell(p) {
+  const col=Math.floor((p.x-x0)/unit), row=Math.floor((p.y-y0)/unit);
+  return col>=0 && row>=0 && col<level.n && row<level.n ? row*level.n+col : -1;
+}
+function point(t) {return {x:t.clientX, y:t.clientY};}
+function inside(p) {return button && p.x>=button.x && p.x<=button.x+button.w && p.y>=button.y && p.y<=button.y+button.h;}
+function trace(t) {
+  const p=point(t), dx=p.x-last.x, dy=p.y-last.y;
+  const ticks=Math.ceil(Math.hypot(dx,dy)/(unit*.35));
+  let previous=cell(last);
+  for(let i=1;i<=ticks && finger!==null;i++) {
+    const id=cell({x:last.x+dx*i/ticks,y:last.y+dy*i/ticks});
+    if(id!==previous)step(id);
+    previous=id;
+  }
+  last=p;draw();
+}
+function interrupt() {
+  if(finger!==null)path=[marks[0]];
+  finger=pressed=null;last=null;
+}
+canvas.addEventListener('pointerdown', e=>{
+  if(finger!==null || pressed!==null)return;
+  const p=point(e);
+  if(button) {if(inside(p)){pressed=e.pointerId; canvas.setPointerCapture(e.pointerId);} return;}
+  if(cell(p)===marks[0]) {finger=e.pointerId; last=p; canvas.setPointerCapture(e.pointerId);}
+  e.preventDefault();
+});
+canvas.addEventListener('pointermove', e=>{
+  if(e.pointerId===finger) trace(e);
+});
+canvas.addEventListener('pointerup', e=>{
+  if(e.pointerId===pressed) {
+    pressed=null;
+    if(inside(point(e))) {
+      if(!lives || stage===levels.length-1) {lives=3;restart(0);} else restart(stage+1);
+      draw();
+    }
+  } else if(e.pointerId===finger) {trace(e); interrupt(); draw();}
+});
+canvas.addEventListener('pointercancel', e=>{
+  if(e.pointerId===finger || e.pointerId===pressed) {interrupt(); draw();}
+});
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden){ interrupt(); draw(); } else layout(); });
+window.addEventListener('resize', layout);
+restart(0); layout();
+</script>
+</body>
+</html>
