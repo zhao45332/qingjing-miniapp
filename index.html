@@ -254,9 +254,10 @@ function interrupt() {
   finger=pressed=null;last=null;
 }
 canvas.addEventListener('pointerdown', e=>{
-  if(finger!==null || pressed!==null || hitMine!==null || won || !lives)return;
+  if(finger!==null || pressed!==null || hitMine!==null)return;
   const p=point(e);
   if(button) {if(inside(p)){pressed=e.pointerId; canvas.setPointerCapture(e.pointerId);} return;}
+  if(won || !lives)return;
   if(cell(p)===path[path.length-1]) {finger=e.pointerId; last=p; canvas.setPointerCapture(e.pointerId);}
   e.preventDefault();
 });
