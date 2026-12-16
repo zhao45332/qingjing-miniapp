@@ -144,10 +144,18 @@ function draw() {
     text('生命已耗尽',middle,cy-31,23,'#fff');
     button={x:middle-68,y:cy,w:136,h:46,label:'确认重开'};
   } else if(won) {
-    button={x:rightEdge-76,y:topEdge+30,w:68,h:44,label:stage===levels.length-1?'再玩一局':'下一关'};
+    ctx.fillStyle='rgba(22,45,33,0.55)';ctx.fillRect(0,0,width,height);
+    const cy=(topEdge+bottomEdge)/2;
+    const cardW=Math.min(280, rightEdge-leftEdge-36), cardH=168;
+    const cardX=middle-cardW/2, cardY=cy-cardH/2;
+    roundRect(cardX, cardY, cardW, cardH, 18, '#f7fbf4');
+    const last = stage===levels.length-1;
+    text(last?'全部通关':'本关完成', middle, cardY+46, 24, '#213b30');
+    text(last?'十关都走完了':`第 ${stage+1} 关 · ${level.name}`, middle, cardY+78, 15, '#5d7466');
+    button={x:middle-72,y:cardY+104,w:144,h:46,label:last?'再玩一局':'下一关'};
   }
   if(button) {
-    ctx.fillStyle='#244c39';ctx.fillRect(button.x,button.y,button.w,button.h);
+    roundRect(button.x,button.y,button.w,button.h,12,'#244c39');
     text(button.label,button.x+button.w/2,button.y+button.h/2,16,'white');
   }
   const ink = lives ? '#213e33' : '#fff';
@@ -155,24 +163,75 @@ function draw() {
   text(`♥ ${lives} / 3`,rightEdge-12,hud,15,lives?'#924739':'#fff','right');
   text(`第 ${stage+1}/${levels.length} 关`,leftEdge+12,topEdge+52,15,ink,'left');
 }
+function roundRect(x,y,w,h,r,color) {
+  const rr=Math.min(r,w/2,h/2);
+  ctx.beginPath();
+  ctx.moveTo(x+rr,y);
+  ctx.arcTo(x+w,y,x+w,y+h,rr);
+  ctx.arcTo(x+w,y+h,x,y+h,rr);
+  ctx.arcTo(x,y+h,x,y,rr);
+  ctx.arcTo(x,y,x+w,y,rr);
+  ctx.closePath();
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+function haptic() {
+  return tg && tg.HapticFeedback ? tg.HapticFeedback : null;
+}
+function buzz(pattern) {
+  if (navigator.vibrate) try { navigator.vibrate(pattern); } catch (e) {}
+}
+function hapticStep() {
+  const h=haptic();
+  if (h && h.selectionChanged) { try { h.selectionChanged(); return; } catch (e) {} }
+  if (h && h.impactOccurred) { try { h.impactOccurred('light'); return; } catch (e) {} }
+  buzz(8);
+}
+function hapticNumber() {
+  const h=haptic();
+  if (h && h.impactOccurred) {
+    try { h.impactOccurred('rigid'); } catch (e) {}
+    setTimeout(()=>{ try { h.impactOccurred('medium'); } catch (e) {} }, 70);
+    return;
+  }
+  buzz([18, 28, 32]);
+}
+function hapticMine() {
+  const h=haptic();
+  if (h) {
+    try { if (h.notificationOccurred) h.notificationOccurred('error'); } catch (e) {}
+    try { if (h.impactOccurred) h.impactOccurred('heavy'); } catch (e) {}
+    setTimeout(()=>{ try { if (h.impactOccurred) h.impactOccurred('heavy'); } catch (e) {} }, 80);
+    setTimeout(()=>{ try { if (h.impactOccurred) h.impactOccurred('rigid'); } catch (e) {} }, 160);
+    return;
+  }
+  buzz([90, 40, 140, 40, 180]);
+}
+function hapticWin() {
+  const h=haptic();
+  if (h && h.notificationOccurred) { try { h.notificationOccurred('success'); return; } catch (e) {} }
+  if (h && h.impactOccurred) { try { h.impactOccurred('medium'); return; } catch (e) {} }
+  buzz([24, 40, 36]);
+}
+function hapticButton() {
+  const h=haptic();
+  if (h && h.impactOccurred) { try { h.impactOccurred('medium'); return; } catch (e) {} }
+  buzz(22);
+}
 function feedback() {
   flash=true;clearTimeout(flashTimer);flashTimer=setTimeout(()=>{flash=false;draw();},180);
-  if (tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred) {
-    try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
-  } else if (navigator.vibrate) {
-    try { navigator.vibrate(12); } catch (e) {}
-  }
 }
 function step(id) {
   const end=path[path.length-1], n=level.n;
   if(id<0 || Math.abs(end%n-id%n)+Math.abs(Math.floor(end/n)-Math.floor(id/n))!==1)return;
-  if(path.length>1 && id===path[path.length-2]) {path.pop();return;}
+  if(path.length>1 && id===path[path.length-2]) {path.pop(); hapticStep(); return;}
   if(path.includes(id) || level.rocks.includes(id))return;
   if(marks.includes(id) && id!==marks.find(value=>!path.includes(value)))return;
-  if(level.mines.includes(id)) {lives--; restart(stage);return;}
+  if(level.mines.includes(id)) {hapticMine(); lives--; restart(stage);return;}
   path.push(id);
-  if(marks.includes(id))feedback();
-  if(id===marks[marks.length-1]) {won=true;finger=null;}
+  if(marks.includes(id)) { feedback(); hapticNumber(); }
+  else hapticStep();
+  if(id===marks[marks.length-1]) {won=true;finger=null; hapticWin();}
 }
 function cell(p) {
   const col=Math.floor((p.x-x0)/unit), row=Math.floor((p.y-y0)/unit);
@@ -209,6 +268,7 @@ canvas.addEventListener('pointerup', e=>{
   if(e.pointerId===pressed) {
     pressed=null;
     if(inside(point(e))) {
+      hapticButton();
       if(!lives || stage===levels.length-1) {lives=3;restart(0);} else restart(stage+1);
       draw();
     }
